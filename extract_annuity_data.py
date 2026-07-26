@@ -796,7 +796,12 @@ class ScenarioParser:
         for i, lines in enumerate(pages):
             full = " ".join(lines).lower()
             row_count = self._count_valid_rows(lines)
-            if row_count < 25:
+            # Projection length depends on issue age and maturity age. Older
+            # issue-age cases can legitimately contain far fewer than the
+            # usual 31 rows (for example, 11 rows from age 85 through 95).
+            # The scenario headings below are sufficiently specific; require
+            # only that the page actually contains projection rows.
+            if row_count == 0:
                 continue
 
             if kind == "zero":

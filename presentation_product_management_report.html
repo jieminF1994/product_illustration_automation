@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Product Illustration Automation Project</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1e293b;
+      --muted: #5f6f83;
+      --line: #d7dee8;
+      --panel: #f7f9fc;
+      --accent: #0f766e;
+      --accent-soft: #e4f5f2;
+      --background: #ffffff;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: var(--background);
+      color: var(--ink);
+      font-family: Arial, Helvetica, sans-serif;
+      line-height: 1.55;
+    }
+
+    main {
+      width: min(1040px, calc(100% - 48px));
+      margin: 0 auto;
+      padding: 44px 0 64px;
+    }
+
+    header {
+      border-bottom: 2px solid var(--line);
+      margin-bottom: 30px;
+      padding-bottom: 22px;
+    }
+
+    h1 {
+      margin: 0 0 10px;
+      font-size: clamp(30px, 4vw, 48px);
+      line-height: 1.08;
+      letter-spacing: 0;
+    }
+
+    .subtitle {
+      margin: 0;
+      color: var(--muted);
+      font-size: 18px;
+    }
+
+    section {
+      padding: 22px 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    h2 {
+      display: inline-block;
+      margin: 0 0 14px;
+      color: var(--accent);
+      font-size: 23px;
+      letter-spacing: 0;
+    }
+
+    ul {
+      margin: 0;
+      padding-left: 24px;
+    }
+
+    li {
+      margin: 6px 0;
+    }
+
+    li > ul {
+      margin-top: 4px;
+    }
+
+    .question {
+      background: var(--accent-soft);
+      border-left: 4px solid var(--accent);
+      margin: 2px 0 12px;
+      padding: 10px 14px;
+      font-weight: 700;
+    }
+
+    .two-column {
+      display: grid;
+      gap: 22px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .callout {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 16px 18px;
+    }
+
+    .callout h3 {
+      margin: 0 0 8px;
+      font-size: 18px;
+    }
+
+    @media print {
+      main {
+        width: 100%;
+        padding: 20px;
+      }
+
+      section {
+        break-inside: avoid;
+      }
+    }
+
+    @media (max-width: 760px) {
+      main {
+        width: min(100% - 28px, 1040px);
+        padding-top: 28px;
+      }
+
+      .two-column {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Product Illustration Automation Project</h1>
+      <p class="subtitle">Presentation bullets for the Product Management team</p>
+    </header>
+
+    <section>
+      <h2>Project Overview</h2>
+      <ul>
+        <li>Sharing recent progress on the product illustration automation project</li>
+        <li>Audience is familiar with illustration PDFs, the Excel illustration tool, validation process, and business review needs</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Business Request</h2>
+      <ul>
+        <li>Product Management asked for help making illustration validation more efficient</li>
+        <li>Current manual process:
+          <ul>
+            <li>review illustration PDF</li>
+            <li>identify input assumptions</li>
+            <li>enter inputs into Excel illustration tool</li>
+            <li>run the calculation</li>
+            <li>compare tool output back to PDF results</li>
+          </ul>
+        </li>
+        <li>This process is important, but time-consuming, repetitive, and difficult to investigate when results differ</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Project Goal</h2>
+      <ul>
+        <li>Build an automated workflow to support validation</li>
+        <li>Reduce manual setup and comparison effort</li>
+        <li>Improve traceability across each validation run</li>
+        <li>Help reviewers focus on cases that need investigation</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Overall Process</h2>
+      <ul>
+        <li>Extract key information from illustration PDFs: profile information, income details, strategy information, and scenario output tables</li>
+        <li>Populate the Excel illustration workbook: create one workbook per test case and write extracted inputs into the workbook</li>
+        <li>Recalculate through Excel: open workbook, switch scenarios, run calculation, and capture Report tab outputs</li>
+        <li>Compare tool-calculated outputs against PDF-derived values: generate comparison report, error report, run log, and supporting files</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Today&apos;s Demo</h2>
+      <ul>
+        <li>Not showing the three separate demo steps</li>
+        <li>Showing the integrated run</li>
+        <li>Integrated run covers PDF extraction, workbook creation, Excel recalculation, output capture, and comparison reporting</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Challenge 1: PDF Extraction</h2>
+      <p class="question">If a PDF looks clean to us, does that mean Python can read it cleanly?</p>
+      <div class="two-column">
+        <div class="callout">
+          <h3>Challenges</h3>
+          <ul>
+            <li>PDFs are designed for presentation, not structured data extraction</li>
+            <li>Labels can vary across cases</li>
+            <li>Tables may be extracted in unexpected order</li>
+            <li>Strategy names may wrap across multiple lines</li>
+            <li>Values may appear as dollars, percentages, blanks, or dashes</li>
+            <li>Multiple scenarios need to be identified correctly</li>
+          </ul>
+        </div>
+        <div class="callout">
+          <h3>What I Built</h3>
+          <ul>
+            <li>PDF text normalization</li>
+            <li>Separate parsing for profile, income, strategy, and scenario sections</li>
+            <li>Consistent JSON output structure</li>
+            <li>Drop report for unsupported products or failed extractions</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Challenge 2: Excel Workbook Automation</h2>
+      <p class="question">If we can write values into Excel cells, does that mean the workbook is ready to validate?</p>
+      <div class="two-column">
+        <div class="callout">
+          <h3>Challenges</h3>
+          <ul>
+            <li>Illustration tool is more than a flat spreadsheet</li>
+            <li>Named ranges</li>
+            <li>Formulas</li>
+            <li>Scenario selections</li>
+            <li>Product-specific strategy rows</li>
+            <li>Excel calculation engine dependency</li>
+          </ul>
+        </div>
+        <div class="callout">
+          <h3>What I Built</h3>
+          <ul>
+            <li>Mapping from extracted PDF data to workbook inputs</li>
+            <li>One populated workbook per test case</li>
+            <li>Strategy allocation and rate handling</li>
+            <li>Excel automation to open, switch scenarios, recalculate, and save</li>
+            <li>Report tab output capture during recalculation</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Challenge 3: Output Comparison</h2>
+      <p class="question">If the numbers do not match, does that automatically mean the illustration tool is wrong?</p>
+      <div class="two-column">
+        <div class="callout">
+          <h3>Possible Causes</h3>
+          <ul>
+            <li>PDF extraction issue</li>
+            <li>Input mapping issue</li>
+            <li>Workbook calculation behavior</li>
+            <li>Rounding or formatting</li>
+            <li>Business assumption differences</li>
+          </ul>
+        </div>
+        <div class="callout">
+          <h3>What I Built</h3>
+          <ul>
+            <li>Value normalization before comparison</li>
+            <li>Handling for dollars, percentages, blanks, and dashes</li>
+            <li>Tolerances for rates and dollar values</li>
+            <li>Comparison by test case, scenario, column, and row</li>
+            <li>Check report to guide investigation</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Integrated Run Outputs</h2>
+      <ul>
+        <li>Extracted structured data</li>
+        <li>Populated Excel workbooks</li>
+        <li>Captured tool outputs</li>
+        <li>Comparison report</li>
+        <li>Error report</li>
+        <li>Run log</li>
+        <li>Supporting files saved in one run folder for traceability</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Key Takeaway</h2>
+      <ul>
+        <li>This project turns a manual validation process into a repeatable automation workflow</li>
+        <li>It does not replace business review</li>
+        <li>It reduces manual setup and comparison effort</li>
+        <li>It improves traceability</li>
+        <li>It helps the team focus review time on the cases that need attention</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Next Steps</h2>
+      <ul>
+        <li>Expand PDF parsing coverage</li>
+        <li>Refine product and strategy mappings</li>
+        <li>Use comparison results to prioritize future enhancements</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>
