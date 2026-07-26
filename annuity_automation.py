@@ -736,12 +736,15 @@ class TestCaseParser:
             except ValueError:
                 self._warn_invalid("CLPrem")
 
-        # --- Withdrawal Rate (MWVRate) ---
-        raw_wr = inc.get("Withdrawal_Rate") or inc.get("withdrawal_rate")
-        if raw_wr is not None:
+        # --- Minimum Withdrawal Value Rate (MWVRate) ---
+        # This is distinct from the living-benefit withdrawal rate. It is
+        # extracted from the PDF's Cash Surrender Value definition.
+        raw_mwv = inc.get("minimum_withdrawal_rate")
+        if raw_mwv not in (None, ""):
             try:
-                v = float(str(raw_wr).replace("%", ""))
-                inp.mwv_rate = v / 100 if v > 1 else v
+                mwv_text = str(raw_mwv).strip()
+                v = float(mwv_text.replace("%", ""))
+                inp.mwv_rate = v / 100 if "%" in mwv_text or v > 1 else v
             except ValueError:
                 self._warn_invalid("MWVRate")
 

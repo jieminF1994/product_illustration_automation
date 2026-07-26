@@ -342,6 +342,7 @@ class SectionParser:
             "Initial_Income_Rate": "",
             "Income_Percentage_Increase": "",
             "Guaranteed_Growth_Rate": "",
+            "minimum_withdrawal_rate": "",
         }
         extra_income: Dict[str, str] = {}
 
@@ -438,6 +439,25 @@ class SectionParser:
         extra: Dict[str, str] = {}
         product_name = (profile.get("Product") or "").lower()
         joined_lines = pages if pages else []
+
+        minimum_withdrawal_rate = cls._find_first_match(
+            joined_lines,
+            [
+                (
+                    r"interest rate for minimum withdrawal values"
+                    r".{0,250}?currently set at(?:\s+at)?\s*"
+                    r"([0-9]+(?:\.[0-9]+)?%)"
+                ),
+                (
+                    r"minimum withdrawal value"
+                    r".{0,1000}?growing at an annual rate"
+                    r".{0,300}?currently set at\s*"
+                    r"([0-9]+(?:\.[0-9]+)?%)"
+                ),
+            ],
+        )
+        if minimum_withdrawal_rate:
+            extra["minimum_withdrawal_rate"] = minimum_withdrawal_rate
 
         if "aico" in product_name or cls._pages_contain(joined_lines, "aico"):
             aico_fee = cls._find_first_match(
