@@ -297,7 +297,7 @@ PRODUCT_TO_CATEGORY: dict[str, str] = {
     "Power Select AICO":                             "Power Select AICO",
 }
 
-# JSON strategy name  →  Excel strategy name (col E in the rate table, rows 142+)
+# JSON strategy name → Excel strategy name (col B in the rate table, rows 142+)
 STRATEGY_MAP: dict[str, str] = {
     # Fixed
     "Fixed Account":                                 "1-Year Fixed Rate, Fixed Account",
@@ -309,6 +309,7 @@ STRATEGY_MAP: dict[str, str] = {
     "S&P 500 Annual PTP Cap":                        "1-Year PTP with Cap, S&P 500",
     # S&P 500 secure cap
     "S&P Annual PTP with Secure Cap":                "1-Year PTP with Secure Cap, S&P 500",
+    "S&P Annual PTP Secure Cap":                     "1-Year PTP with Secure Cap, S&P 500",
     "1-Year PTP with Secure Cap, S&P 500":           "1-Year PTP with Secure Cap, S&P 500",
     # S&P 500 par rate
     "S&P Annual PTP with ParRate":                   "1-Year PTP with ParRate, S&P 500",
@@ -329,6 +330,7 @@ STRATEGY_MAP: dict[str, str] = {
     # Franklin
     "Franklin Annual PTP with ParRate":              "1-Year PTP with ParRate, Franklin",
     "1-Year PTP with ParRate, Franklin":             "1-Year PTP with ParRate, Franklin",
+    "Franklin Annual PTP Participation Rate":        "1-Year PTP with ParRate, Franklin",
     # Russell
     "Russell 2000 Annual PTP with Cap":              "1-Year PTP with Cap, Russell 2000",
     "1-Year PTP with Cap, Russell 2000":             "1-Year PTP with Cap, Russell 2000",
@@ -336,6 +338,15 @@ STRATEGY_MAP: dict[str, str] = {
     # MSCI
     "MSCI Annual PTP with Cap":                      "1-Year PTP with Cap, MSCI",
     "1-Year PTP with Cap, MSCI":                     "1-Year PTP with Cap, MSCI",
+    "MSCI EAFE Annual PTP with Rate Cap":            "1-Year PTP with Cap, MSCI",
+    # Alliance Bernstein
+    "AB All Market Annual PTP Par with Spread":      "1-Year PTP with ParRate & Spread, Alliance Bernstein",
+    "AB All Market 2-Year PTP Par with Spread":      "2-Year PTP with ParRate & Spread, Alliance Bernstein",
+    # Dimensional US Foundations (DFA)
+    "DFA US Annual PTP Participation Rate":          "1-Year PTP with ParRate, Dimensional US Foundations (DFA)",
+    "DFA US 2-Year PTP with EPRS (Tier 1)":          "2-Year PTP with EPRS Tier 1, Dimensional US Foundations (DFA)",
+    # Minimum declared rate / fixed account
+    "Minimum Declared Interest Rate":                "1-Year Fixed Rate, Fixed Account",
     # 5-year
     "5-Year PTP with Cap, S&P 500":                  "5-Year PTP with Cap, S&P 500",
     "S&P 5-Year PTP with Cap":                       "5-Year PTP with Cap, S&P 500",
@@ -343,6 +354,7 @@ STRATEGY_MAP: dict[str, str] = {
     "1-Year Performance-Triggered Account, S&P 500": "1-Year Performance-Triggered Account, S&P 500",
     "S&P Performance Triggered":                     "1-Year Performance-Triggered Account, S&P 500",
     "S&P Annual PTP Performance-Triggered":          "1-Year Performance-Triggered Account, S&P 500",
+    "S&P Annual PTP Performance Triggered":           "1-Year Performance-Triggered Account, S&P 500",
     "Triggered":                                     "1-Year Performance-Triggered Account, S&P 500",
 }
 
@@ -803,8 +815,9 @@ class TestCaseParser:
 
             alloc_raw = details.get("Allocation") or details.get("allocation") or 0
             try:
-                alloc = float(str(alloc_raw).replace("%", ""))
-                alloc = alloc / 100 if alloc > 1 else alloc
+                alloc_text = str(alloc_raw).strip()
+                alloc = float(alloc_text.replace("%", ""))
+                alloc = alloc / 100 if "%" in alloc_text or alloc > 1 else alloc
             except ValueError:
                 alloc = 0.0
 
@@ -839,8 +852,9 @@ class TestCaseParser:
                 rate_raw = details.get("Rate") or details.get("rate") or 0
 
             try:
-                rate = float(str(rate_raw).replace("%", ""))
-                rate = rate / 100 if rate > 1 else rate
+                rate_text = str(rate_raw).strip()
+                rate = float(rate_text.replace("%", ""))
+                rate = rate / 100 if "%" in rate_text or rate > 1 else rate
             except (ValueError, TypeError):
                 rate = 0.0
 
@@ -979,6 +993,14 @@ class WorkbookPopulator:
         ws = self.wb["Inputs & Summary"]
         strat_map = {s.excel_name: s for s in self.inputs.strategies}
         available = self._available_strategy_names()
+        # A PDF can contain a valid master-table strategy that is missing from
+        # the product-specific STRTG list (for example Franklin ParRate or
+        # S&P Secure Cap in the supplied test cases). Preserve the template
+        # order, then append those extracted strategies so they are still
+        # written to both the selection and rate input areas.
+        for extracted_name in strat_map:
+            if extracted_name not in available:
+                available.append(extracted_name)
 
         # Reset the visible strategy selection area.
         for row in range(108, 138):

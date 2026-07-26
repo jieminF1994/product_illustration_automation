@@ -542,16 +542,24 @@ class SectionParser:
             "Allocation": [],
             "Participation_Rate": [],
         }
-        header_idx = -1
-        for idx, line in enumerate(lines):
-            lowered = line.lower()
-            if "strategy" in lowered and "allocation" in lowered and "rate" in lowered:
-                header_idx = idx
-                break
         first_table_idx = len(lines)
         for idx, line in enumerate(lines):
             if line.lower().startswith("hypothetical values"):
                 first_table_idx = idx
+                break
+
+        header_idx = -1
+        for idx, line in enumerate(lines[:first_table_idx]):
+            lowered = line.lower()
+            if (
+                "strategy" in lowered
+                and "allocation" in lowered
+                and "rate" in lowered
+            ) or (
+                "strategy" in lowered
+                and "participation" in lowered
+            ) or normalize_key(line) in {"strategyparticipation", "strategy"}:
+                header_idx = idx
                 break
 
         parse_start = header_idx + 1 if header_idx >= 0 else 0
@@ -583,122 +591,102 @@ class SectionParser:
                 continue
             cleaned_lines.append(line)
 
-        merged_lines: List[str] = []
-        i = 0
-        while i < len(cleaned_lines):
-            current = cleaned_lines[i]
-            if i + 2 < len(cleaned_lines):
-                mid = cleaned_lines[i + 1]
-                end = cleaned_lines[i + 2]
-                if current.endswith("-") and re.match(r"^(?:\d|N/A)", mid, flags=re.IGNORECASE) and ":" not in end:
-                    merged_lines.append(f"{current}{end} {mid}")
-                    i += 3
-                    continue
-            if merged_lines and re.match(r"^(?:\d|N/A)", current, flags=re.IGNORECASE):
-                merged_lines[-1] = f"{merged_lines[-1]} {current}"
-            else:
-                merged_lines.append(current)
-            i += 1
+        metric_pattern = r"(?:\d+(?:\.\d+)?%|N/A)"
+        header_stubs = {
+            "strategyparticipation",
+            "caprateallocation",
+            "allocation",
+            "allocationpercent",
+            "participation",
+            "caprate",
+            "",
+        }
+        name_suffixes = {"cap", "rate", "triggered"}
+        pending_names: List[str] = []
+        pending_rate_overrides: List[str] = []
 
-        for line in merged_lines:
-            metrics = re.findall(r"(?:\d+(?:\.\d+)?%|N/A)", line, flags=re.IGNORECASE)
-            if len(metrics) < 2:
-                continue
-            first_metric = re.search(r"(?:\d+(?:\.\d+)?%|N/A)", line, flags=re.IGNORECASE)
-            if not first_metric:
-                continue
-
-            name = line[: first_metric.start()].strip(" -")
-            if not name or normalize_key(name) in {"rate", "allocation", "caprateallocation"}:
-                continue
-            if normalize_key(name) in {"incomepercentage", "incomepercentageincrease", "increase"}:
-                continue
+        def add_row(name: str, metrics: List[str], rate_override: str = "") -> None:
+            name = name.strip(" -,")
+            if not name or len(metrics) < 2:
+                return
+            key = normalize_key(name)
+            if key in header_stubs | {"rate", "incomepercentage", "incomepercentageincrease", "increase"}:
+                return
             if "fee" in name.lower():
-                continue
-
-            participation = ""
-            rate = ""
-            allocation = ""
+                return
             if len(metrics) >= 3:
                 participation, rate, allocation = metrics[-3], metrics[-2], metrics[-1]
-            elif len(metrics) == 2:
-                rate, allocation = metrics[-2], metrics[-1]
-
+            else:
+                participation, rate, allocation = "", metrics[-2], metrics[-1]
+            if rate_override:
+                rate = rate_override
             strategy["Strategy"].append(name)
             strategy["Rate"].append(rate)
             strategy["Allocation"].append(allocation)
             strategy["Participation_Rate"].append(participation)
 
-        # Fallback: some PDFs split strategy names and numeric rows separately.
-        # Example:
-        #   S&P Annual PTP Performance-
-        #   Triggered
-        #   PIMCO Annual PTP Participation
-        #   Rate
-        #   100% 2.25% 50%
-        #   25% N/A 50%
-        if not strategy["Strategy"]:
-            metric_lines = [
-                ln
-                for ln in cleaned_lines
-                if re.match(r"^(?:\d+(?:\.\d+)?%|N/A)", ln, flags=re.IGNORECASE)
-                and len(re.findall(r"(?:\d+(?:\.\d+)?%|N/A)", ln, flags=re.IGNORECASE)) >= 2
-            ]
-            if metric_lines:
-                metric_start_idx = min(cleaned_lines.index(ln) for ln in metric_lines)
-                name_source = cleaned_lines[:metric_start_idx]
+        # Strategy tables are emitted in several reading orders by PDF extractors:
+        # name+metrics, name/metrics/suffix, or multiple names followed by multiple
+        # numeric rows. Keep a FIFO queue of names and attach standalone Rate/Cap/
+        # Triggered fragments to the closest strategy name.
+        for line in cleaned_lines:
+            key = normalize_key(line)
+            if key in header_stubs or line.strip() == "%":
+                continue
+
+            metrics = re.findall(metric_pattern, line, flags=re.IGNORECASE)
+            first_metric = re.search(metric_pattern, line, flags=re.IGNORECASE)
+            starts_with_metric = bool(re.match(rf"^{metric_pattern}", line, flags=re.IGNORECASE))
+
+            if key in name_suffixes:
+                if pending_names:
+                    base = pending_names[-1]
+                    pending_names[-1] = (
+                        f"{base[:-1]}-{line}" if base.endswith("-") else f"{base} {line}"
+                    ).strip()
+                elif strategy["Strategy"]:
+                    base = strategy["Strategy"][-1]
+                    strategy["Strategy"][-1] = (
+                        f"{base[:-1]}-{line}" if base.endswith("-") else f"{base} {line}"
+                    ).strip()
+                continue
+
+            if first_metric and not starts_with_metric:
+                add_row(line[: first_metric.start()], metrics)
+                continue
+
+            if starts_with_metric and len(metrics) >= 2:
+                if pending_names:
+                    add_row(
+                        pending_names.pop(0),
+                        metrics,
+                        pending_rate_overrides.pop(0),
+                    )
+                continue
+
+            if (
+                starts_with_metric
+                and len(metrics) == 1
+                and "current rate" in line.lower()
+                and pending_rate_overrides
+            ):
+                pending_rate_overrides[-1] = metrics[0]
+                continue
+
+            # Ignore non-strategy metadata that can occur inside the visual table.
+            if (
+                ":" in line
+                or line.lower().startswith(("initial premium", "withdrawal frequency", "annual rider fee"))
+                or "minimum guaranteed scenario" in line.lower()
+                or line.lower().startswith("step-up")
+            ):
+                continue
+
+            if pending_names and pending_names[-1].endswith("-"):
+                pending_names[-1] = f"{pending_names[-1][:-1]}{line}".strip()
             else:
-                name_source = cleaned_lines
-
-            def is_header_stub(value: str) -> bool:
-                key = normalize_key(value)
-                return key in {
-                    "strategyparticipation",
-                    "caprateallocation",
-                    "allocation",
-                    "allocationpercent",
-                    "participation",
-                    "caprate",
-                    "",
-                } or value.strip() == "%"
-
-            candidate_names: List[str] = []
-            for ln in name_source:
-                if is_header_stub(ln):
-                    continue
-                if re.match(r"^(?:\d+(?:\.\d+)?%|N/A)", ln, flags=re.IGNORECASE):
-                    continue
-                if normalize_key(ln) in {"rate"}:
-                    # keep standalone "Rate" only as continuation for prior line
-                    if candidate_names:
-                        candidate_names[-1] = f"{candidate_names[-1]} Rate".strip()
-                    continue
-                if normalize_key(ln) in {"triggered"} and candidate_names:
-                    if candidate_names[-1].endswith("-"):
-                        candidate_names[-1] = f"{candidate_names[-1][:-1]}-Triggered".strip()
-                    else:
-                        candidate_names[-1] = f"{candidate_names[-1]} Triggered".strip()
-                    continue
-                if candidate_names and candidate_names[-1].endswith("-"):
-                    candidate_names[-1] = f"{candidate_names[-1][:-1]}{ln}".strip()
-                else:
-                    candidate_names.append(ln.strip())
-
-            if metric_lines and candidate_names:
-                # Pair last N candidate names with N numeric lines.
-                names = candidate_names[-len(metric_lines) :]
-                for name, metric_line in zip(names, metric_lines):
-                    metrics = re.findall(r"(?:\d+(?:\.\d+)?%|N/A)", metric_line, flags=re.IGNORECASE)
-                    if len(metrics) >= 3:
-                        participation, rate, allocation = metrics[-3], metrics[-2], metrics[-1]
-                    elif len(metrics) == 2:
-                        participation, rate, allocation = "", metrics[-2], metrics[-1]
-                    else:
-                        continue
-                    strategy["Strategy"].append(name)
-                    strategy["Rate"].append(rate)
-                    strategy["Allocation"].append(allocation)
-                    strategy["Participation_Rate"].append(participation)
+                pending_names.append(line.strip())
+                pending_rate_overrides.append("")
         return strategy
 
 
