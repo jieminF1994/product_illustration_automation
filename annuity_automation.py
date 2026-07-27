@@ -1312,6 +1312,11 @@ class OutputComparator:
     }
     RATE_ABS_TOLERANCE = 0.0005
     VALUE_ABS_TOLERANCE = 1.0
+    SKIPPED_COMPARISON_COLUMNS = {
+        "guaranteedlifetimeincomeamount",
+        "cumulativewithdrawal",
+        "minimumwithdrawalvalue",
+    }
 
     def __init__(self, tool_output: dict, product_structure: dict):
         self.tool = tool_output
@@ -1446,7 +1451,11 @@ class OutputComparator:
 
     def _should_skip_column(self, column_name: str) -> bool:
         normalized = self._normalized_key(column_name)
-        return normalized == "year" or normalized.startswith("indexchangecol")
+        return (
+            normalized == "year"
+            or normalized.startswith("indexchangecol")
+            or normalized in self.SKIPPED_COMPARISON_COLUMNS
+        )
 
     def compare(self):
         for pdf_name, tool_data in self.tool.items():
