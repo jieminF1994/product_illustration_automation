@@ -919,6 +919,9 @@ class ScenarioParser:
         header_text = normalize_text(" ".join(header_lines))
         lowered = header_text.lower()
         lowered = lowered.replace("contract's", "contract s")
+        # PDF text extraction can split a wrapped word before its final letter.
+        lowered = re.sub(r"\banniversar\s+y\b", "anniversary", lowered)
+        lowered = re.sub(r"\bcumulativ\s+e\b", "cumulative", lowered)
         lowered = lowered.replace("hypothetical ", "")
         lowered = re.sub(r"\s+", " ", lowered)
 
