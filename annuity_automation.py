@@ -1332,6 +1332,13 @@ class OutputComparator:
     def _normalized_key(value: str) -> str:
         return re.sub(r"[^a-z0-9]+", "", str(value).lower())
 
+    @staticmethod
+    def _index_identity_tokens(column_name: str) -> set[str]:
+        tokens = re.findall(r"[a-z0-9]+", str(column_name).lower())
+        if len(tokens) < 4 or tokens[-3:] != ["index", "annual", "change"]:
+            return set()
+        return set(tokens[:-3])
+
     def _find_ref_column(self, tool_col: str, ref_scenario: dict) -> str | None:
         preferred = self.TOOL_TO_REF_COLUMN_MAP.get(tool_col)
         if preferred in ref_scenario:
@@ -1346,6 +1353,22 @@ class OutputComparator:
                 return ref_col
             if normalized_preferred and normalized_ref == normalized_preferred:
                 return ref_col
+
+        tool_index_tokens = self._index_identity_tokens(tool_col)
+        if tool_index_tokens:
+            for ref_col in ref_scenario:
+                ref_index_tokens = self._index_identity_tokens(ref_col)
+                shared_identity = tool_index_tokens & ref_index_tokens
+                if (
+                    ref_index_tokens
+                    and shared_identity
+                    and any(not token.isdigit() for token in shared_identity)
+                    and (
+                        tool_index_tokens <= ref_index_tokens
+                        or ref_index_tokens <= tool_index_tokens
+                    )
+                ):
+                    return ref_col
 
         for ref_col in ref_scenario:
             normalized_ref = self._normalized_key(ref_col)
