@@ -378,10 +378,12 @@ def _detect_rate_column(strategy_excel: str) -> str:
     s = strategy_excel.lower()
     if "fixed rate" in s:
         return "fixed"
-    if "parrate" in s:
-        return "parrate"
+    # Combined ParRate & Spread strategies write participation to F and
+    # spread to H, so classify their primary rate as spread.
     if "spread" in s:
         return "spread"
+    if "parrate" in s:
+        return "parrate"
     if "triggered" in s or "performance-triggered" in s:
         return "triggered"
     if "cap" in s:
@@ -446,10 +448,11 @@ STATE_ABBREV = {
 
 @dataclass
 class StrategyInput:
-    excel_name: str       # exact name as it appears in the rate table col E
+    excel_name: str       # exact name as it appears in the rate table col B
     allocation: float     # 0-1
     rate: float           # e.g. 0.09 for 9%
     rate_type: str        # cap / parrate / spread / triggered / fixed
+    participation_rate: float | None = None
 
 
 @dataclass
@@ -825,6 +828,21 @@ class TestCaseParser:
                 alloc = 0.0
 
             rate_type = _detect_rate_column(excel_name)
+            participation_rate = None
+            participation_raw = (
+                details.get("Participation_Rate")
+                or details.get("participation_rate")
+                or details.get("ParRate")
+                or details.get("par_rate")
+            )
+            if participation_raw not in (None, "", "N/A"):
+                try:
+                    participation_text = str(participation_raw).strip()
+                    participation_rate = float(participation_text.replace("%", ""))
+                    if "%" in participation_text or participation_rate > 1:
+                        participation_rate /= 100
+                except (ValueError, TypeError):
+                    participation_rate = None
 
             # Detect rate value — check multiple keys
             rate_raw = None
@@ -866,6 +884,7 @@ class TestCaseParser:
                 allocation=alloc,
                 rate=rate,
                 rate_type=rate_type,
+                participation_rate=participation_rate,
             ))
 
         return strategies
@@ -1059,6 +1078,8 @@ class WorkbookPopulator:
                 continue
 
             ws[f"{ALLOC_COL}{rate_row}"] = s.allocation
+            if s.participation_rate is not None:
+                ws[f"{RATE_COL_ACTUAL['parrate']}{rate_row}"] = s.participation_rate
             rate_col = RATE_COL_ACTUAL.get(s.rate_type, "G")
             ws[f"{rate_col}{rate_row}"] = s.rate
 
