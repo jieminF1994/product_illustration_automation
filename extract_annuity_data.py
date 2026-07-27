@@ -884,7 +884,15 @@ class ScenarioParser:
         if not row_indices:
             return {}
         first_row_idx = row_indices[0]
-        header_lines = lines[max(0, first_row_idx - 30) : first_row_idx]
+        # Start at the closest "Year Age" heading when possible. Tables with
+        # several multiline index names can have headers taller than 30 lines.
+        header_search_start = max(0, first_row_idx - 60)
+        header_start = max(0, first_row_idx - 30)
+        for idx in range(first_row_idx - 1, header_search_start - 1, -1):
+            if re.search(r"\byear\b.*\bage\b", lines[idx], flags=re.IGNORECASE):
+                header_start = idx
+                break
+        header_lines = lines[header_start:first_row_idx]
         row_lines = [lines[idx] for idx in row_indices]
 
         raw_columns = self._extract_columns(header_lines)
