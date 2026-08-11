@@ -480,7 +480,7 @@ class TestCaseInputs:
     gmabc: str = "CDSC"
     gmabr: float = 0.05
     wd_rate: float = 1.0
-    lia_dur: int = 1
+    lia_dur: int = 0
     sw_ind: str = "No"
     sw_mode: str = "Fixed Amount"
     sw_amount: float = 500.0
