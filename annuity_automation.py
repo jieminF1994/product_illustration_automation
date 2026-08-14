@@ -726,7 +726,14 @@ class TestCaseParser:
         inp.contract_type = CONTRACT_TYPE_MAP.get(raw_ct.lower().strip(), "Qualified")
 
         # --- Election ---
-        raw_el = p.get("Election") or p.get("election") or "Single Life"
+        raw_el = p.get("Election") or p.get("election")
+        if not raw_el:
+            if "joint life" in raw_lb_lower:
+                raw_el = "Joint Life"
+            elif "single life" in raw_lb_lower:
+                raw_el = "Single Life"
+            else:
+                raw_el = "Single Life"
         inp.election = ELECTION_MAP.get(raw_el.lower().strip(), "Single Life")
 
         # --- Premium ---
