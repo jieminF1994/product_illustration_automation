@@ -549,6 +549,20 @@ class TestCaseParser:
         val = str(raw_lb or "").strip().lower()
         return bool(val) and "none" not in val
 
+    def _first_scenario_age(self) -> Any:
+        """Return the first Age value from the first scenario that contains one."""
+        scenarios = self._get(["scenario"], {})
+        if not isinstance(scenarios, dict):
+            return None
+
+        for scenario_data in scenarios.values():
+            if not isinstance(scenario_data, dict):
+                continue
+            ages = scenario_data.get("Age", scenario_data.get("age"))
+            if isinstance(ages, list) and ages:
+                return ages[0]
+        return None
+
     def _product_with_income_variant(self, raw_product: str, raw_lb: Any) -> str:
         if not raw_product or not self._has_living_benefit(raw_lb):
             return raw_product
@@ -694,9 +708,17 @@ class TestCaseParser:
         else:
             try:
                 inp.iss_age1 = int(raw_age)
-                inp.iss_age2 = int(raw_age)
             except (ValueError, TypeError):
                 self._warn_invalid("IssAge1")
+
+        raw_age2 = self._first_scenario_age()
+        if raw_age2 is not None:
+            try:
+                inp.iss_age2 = int(raw_age2)
+            except (ValueError, TypeError):
+                inp.iss_age2 = inp.iss_age1
+        else:
+            inp.iss_age2 = inp.iss_age1
 
         # --- MatAge: IssAge + projection_length ---
         proj_len = p.get("Projection_Length") or p.get("projection_length") or 30
