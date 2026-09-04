@@ -480,7 +480,7 @@ class TestCaseInputs:
     gmabc: str = "CDSC"
     gmabr: float = 0.05
     wd_rate: float = 1.0
-    lia_dur: int = 0
+    lia_dur: int = 12
     sw_ind: str = "No"
     sw_mode: str = "Fixed Amount"
     sw_amount: float = 500.0
@@ -561,6 +561,26 @@ class TestCaseParser:
             ages = scenario_data.get("Age", scenario_data.get("age"))
             if isinstance(ages, list) and ages:
                 return ages[0]
+        return None
+
+    def _withdrawal_blank_count(self) -> int | None:
+        """Count non-value rows in the first available withdrawal amount column."""
+        scenarios = self._get(["scenario"], {})
+        if not isinstance(scenarios, dict):
+            return None
+        for scenario_data in scenarios.values():
+            if not isinstance(scenario_data, dict):
+                continue
+            for column, values in scenario_data.items():
+                if re.sub(r"[^a-z0-9]", "", str(column).lower()) != "withdrawalamount":
+                    continue
+                if not isinstance(values, list) or not values:
+                    continue
+                return sum(
+                    value is None
+                    or (isinstance(value, str) and value.strip().upper() in {"", "-", "–", "—", "N/A"})
+                    for value in values
+                )
         return None
 
     def _product_with_income_variant(self, raw_product: str, raw_lb: Any) -> str:
@@ -719,6 +739,10 @@ class TestCaseParser:
                 inp.iss_age2 = inp.iss_age1
         else:
             inp.iss_age2 = inp.iss_age1
+
+        # --- LIADur: count blank withdrawal rows, preserving zero as a valid count ---
+        withdrawal_blanks = self._withdrawal_blank_count()
+        inp.lia_dur = withdrawal_blanks if withdrawal_blanks is not None else 12
 
         # --- MatAge: IssAge + projection_length ---
         proj_len = p.get("Projection_Length") or p.get("projection_length") or 30
