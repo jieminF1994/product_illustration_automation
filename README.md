@@ -119,16 +119,18 @@ Excel automation is also supported on macOS. The recalc helper uses platform-spe
 
 ## Integrated Script Usage
 
+The scripts target the v2.00 workbook layout. The default template is `Index Annuity Hypo Illustrations Tool_v2.00_reduced.xlsx` in the parent directory of this repository.
+
 Run extraction + automation together:
 
 ```bash
-python annuity_automation.py --template "/path/to/Index Annuity Hypo Illustrations Tool_v1.47.xlsx" --pdf-dir "/path/to/pdf" --phases 1 2 3
+python annuity_automation.py --template "/path/to/Index Annuity Hypo Illustrations Tool_v2.00_reduced.xlsx" --pdf-dir "/path/to/pdf" --phases 1 2 3
 ```
 
 Run only specific test cases:
 
 ```bash
-python annuity_automation.py --template "/path/to/Index Annuity Hypo Illustrations Tool_v1.47.xlsx" --pdf-dir "/path/to/pdf" --phases 1 2 3 --test-cases "AG Choice Index 10_301.pdf"
+python annuity_automation.py --template "/path/to/Index Annuity Hypo Illustrations Tool_v2.00_reduced.xlsx" --pdf-dir "/path/to/pdf" --phases 1 2 3 --test-cases "AG Choice Index 10_301.pdf"
 ```
 
 Run only phases 2 and 3 against an existing run folder:
@@ -148,7 +150,7 @@ python annuity_automation.py --output-dir "/path/to/results/YYYY-MM-DD/valuation
 ### Demo 2
 
 ```powershell
-& "C:\Path\To\python.exe" ".\demo scripts\demo_2_populate_recalc.py" --template "C:\path\to\Index Annuity Hypo Illustrations Tool_v1.47.xlsx"
+& "C:\Path\To\python.exe" ".\demo scripts\demo_2_populate_recalc.py" --template "C:\path\to\Index Annuity Hypo Illustrations Tool_v2.00_reduced.xlsx"
 ```
 
 ### Demo 3

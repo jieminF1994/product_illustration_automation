@@ -89,7 +89,7 @@ def configure_logging(log_file: Path | None = None):
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_PARENT_DIR = SCRIPT_DIR.parent
-DEFAULT_TEMPLATE_PATH = PROJECT_PARENT_DIR / "Index Annuity Hypo Illustrations Tool_v1.47 try.xlsx"
+DEFAULT_TEMPLATE_PATH = PROJECT_PARENT_DIR / "Index Annuity Hypo Illustrations Tool_v2.00_reduced.xlsx"
 DEFAULT_JSON_PATH = PROJECT_PARENT_DIR / "product_structure.json"
 DEFAULT_RESULTS_ROOT = PROJECT_PARENT_DIR / "results"
 DEFAULT_PHASES = [1, 2, 3]
@@ -297,7 +297,7 @@ PRODUCT_TO_CATEGORY: dict[str, str] = {
     "Power Select AICO":                             "Power Select AICO",
 }
 
-# JSON strategy name → Excel strategy name (col B in the rate table, rows 142+)
+# JSON strategy name → Excel strategy name (col B in the rate table, rows 144+)
 STRATEGY_MAP: dict[str, str] = {
     # Fixed
     "Fixed Account":                                 "1-Year Fixed Rate, Fixed Account",
@@ -398,7 +398,7 @@ RATE_COL_MAP = {
     "spread":    "I",   # Spread
     "triggered": "J",   # Triggered Rate
 }
-# Actual layout from inspection: Row 141 headers are E=Fixed Rate, F=ParRate, G=Cap, H=Spread, I=Triggered Rate
+# v2.00 row 143 headers: E=Fixed Rate, F=ParRate, G=Cap, H=Spread, I=Trigger
 # Allocation is in col C (same rows)
 RATE_COL_ACTUAL = {
     "fixed":     "E",
@@ -949,6 +949,10 @@ class TestCaseParser:
 class WorkbookPopulator:
     """Writes TestCaseInputs into a copy of the template workbook via openpyxl."""
 
+    STRATEGY_SELECTION_START = 110
+    STRATEGY_RATE_START = 144
+    STRATEGY_ROW_COUNT = 30
+
     # Mapping: named_range_key → value_attr on TestCaseInputs
     NAMED_RANGE_INPUTS = [
         ("Category",   "category"),
@@ -1037,8 +1041,8 @@ class WorkbookPopulator:
         """
         ws = self.wb["STRTG"]
         header_row = 13
-        first_col = column_index_from_string("AG")
-        last_col = column_index_from_string("CB")
+        first_col = column_index_from_string("AI")
+        last_col = column_index_from_string("CK")
         product_col = None
 
         for col_idx in range(first_col, last_col + 1):
@@ -1066,6 +1070,9 @@ class WorkbookPopulator:
     def _write_strategy_rates(self):
         """Write strategy allocations and rate values into the strategy input areas."""
         ws = self.wb["Inputs & Summary"]
+        selection_start = self.STRATEGY_SELECTION_START
+        rate_start = self.STRATEGY_RATE_START
+        row_count = self.STRATEGY_ROW_COUNT
         strat_map = {s.excel_name: s for s in self.inputs.strategies}
         available = self._available_strategy_names()
         # A PDF can contain a valid master-table strategy that is missing from
@@ -1078,12 +1085,12 @@ class WorkbookPopulator:
                 available.append(extracted_name)
 
         # Reset the visible strategy selection area.
-        for row in range(108, 138):
+        for row in range(selection_start, selection_start + row_count):
             ws[f"B{row}"] = None
             ws[f"{ALLOC_COL}{row}"] = 0
 
         # Reset the strategy rate table.
-        for row in range(142, 172):
+        for row in range(rate_start, rate_start + row_count):
             ws[f"B{row}"] = None
             ws[f"{ALLOC_COL}{row}"] = 0
             for col in ("E", "F", "G", "H", "I"):
@@ -1093,18 +1100,14 @@ class WorkbookPopulator:
             return
 
         selection_rows = {}
-        for idx, name in enumerate(available):
-            row = 108 + idx
-            if row > 137:
-                break
+        for idx, name in enumerate(available[:row_count]):
+            row = selection_start + idx
             ws[f"B{row}"] = name
             selection_rows[name] = row
 
         rate_rows = {}
-        for idx, name in enumerate(available):
-            row = 142 + idx
-            if row > 171:
-                break
+        for idx, name in enumerate(available[:row_count]):
+            row = rate_start + idx
             ws[f"B{row}"] = name
             rate_rows[name] = row
 
@@ -1140,6 +1143,10 @@ class WorkbookPopulator:
         log.info("[%s] Populating workbook …", self.inputs.pdf_name)
         shutil.copy2(self.template_path, self.out_path)
         self.wb = load_workbook_compat(self.out_path)
+        ws_inp = self.wb["Inputs & Summary"]
+        if ws_inp["B106"].value != "Universe of Available Strategies" or ws_inp["E143"].value != "Fixed Rate":
+            self.wb.close()
+            raise ValueError("Expected the v2.00 strategy table layout on Inputs & Summary")
         self._set_calc_manual()
         self._parse_defined_names()
 
@@ -1150,7 +1157,6 @@ class WorkbookPopulator:
             self._write_named_range(nr_name, val)
 
         # Contract type is in C39 (named range not confirmed — write directly)
-        ws_inp = self.wb["Inputs & Summary"]
         ws_inp["C39"] = self.inputs.contract_type
 
         self._write_strategy_rates()
@@ -1171,24 +1177,24 @@ class ReportReader:
 
     # Fixed columns in the Report tab (row 11 headers, data starts row 13)
     OUTPUT_COLS = {
-        "S":  "index_change_col_S",
-        "T":  "index_change_col_T",
-        "U":  "index_change_col_U",
-        "V":  "index_change_col_V",
-        "W":  "index_change_col_W",
-        "X":  "Credited_Interest_Rate",
-        "Y":  "Interest_Earned",
-        "Z":  "Income_Base",
-        "AA": "Income_Credit",
-        "AB": "Guaranteed_Lifetime_Income_Amount",
-        "AC": "Withdrawal_Amount",
-        "AD": "Cumulative_Withdrawal",
-        "AF": "Contract_Anniversary_Value",
-        "AG": "Cash_Surrender_Value",
-        "AH": "Minimum_Withdrawal_Value",
-        "AK": "Death_Benefit",
-        "R":  "Age",
-        "Q":  "Year",
+        "V":  "index_change_col_S",
+        "W":  "index_change_col_T",
+        "X":  "index_change_col_U",
+        "Y":  "index_change_col_V",
+        "Z":  "index_change_col_W",
+        "AA": "Credited_Interest_Rate",
+        "AB": "Interest_Earned",
+        "AC": "Income_Base",
+        "AD": "Income_Credit",
+        "AE": "Guaranteed_Lifetime_Income_Amount",
+        "AF": "Withdrawal_Amount",
+        "AG": "Cumulative_Withdrawal",
+        "AI": "Contract_Anniversary_Value",
+        "AJ": "Cash_Surrender_Value",
+        "AK": "Minimum_Withdrawal_Value",
+        "AN": "Death_Benefit",
+        "U":  "Age",
+        "T":  "Year",
     }
     HEADER_ROW = 11
     DATA_START_ROW = 13
@@ -1211,15 +1217,13 @@ class ReportReader:
                 col_ltr = get_column_letter(cell.column)
                 headers[col_ltr] = cell.value.strip()
 
-        # Build column list: use headers for index change cols (non-empty cols between R and AF)
         out: dict[str, list] = {}
-        fixed_read_cols = set(self.OUTPUT_COLS.keys())
 
-        # Dynamic index change cols (cols S..W roughly)
+        # Dynamic index change headers in columns V through Z.
         dyn_index_cols = {}
         for col_ltr, hdr in headers.items():
             ci = self._col_index(col_ltr)
-            if 19 <= ci <= 23:  # S=19..W=23
+            if 22 <= ci <= 26:
                 if hdr and "change" in hdr.lower():
                     safe_key = re.sub(r'[^a-zA-Z0-9_]', '_', hdr)
                     dyn_index_cols[col_ltr] = safe_key
@@ -1238,7 +1242,7 @@ class ReportReader:
             row_dict = {}
             for idx, c in enumerate(row, start=1):
                 row_dict[get_column_letter(idx)] = c
-            year_cell = row_dict.get("Q")
+            year_cell = row_dict.get("T")
             if year_cell is None or year_cell.value is None:
                 if saw_data:
                     break
@@ -1620,24 +1624,24 @@ SCENARIOS = {
     "constant_growth": "Constant Growth",
 }
 OUTPUT_COLS = {
-    "S":  "index_change_col_S",
-    "T":  "index_change_col_T",
-    "U":  "index_change_col_U",
-    "V":  "index_change_col_V",
-    "W":  "index_change_col_W",
-    "X":  "Credited_Interest_Rate",
-    "Y":  "Interest_Earned",
-    "Z":  "Income_Base",
-    "AA": "Income_Credit",
-    "AB": "Guaranteed_Lifetime_Income_Amount",
-    "AC": "Withdrawal_Amount",
-    "AD": "Cumulative_Withdrawal",
-    "AF": "Contract_Anniversary_Value",
-    "AG": "Cash_Surrender_Value",
-    "AH": "Minimum_Withdrawal_Value",
-    "AK": "Death_Benefit",
-    "R":  "Age",
-    "Q":  "Year",
+    "V":  "index_change_col_S",
+    "W":  "index_change_col_T",
+    "X":  "index_change_col_U",
+    "Y":  "index_change_col_V",
+    "Z":  "index_change_col_W",
+    "AA": "Credited_Interest_Rate",
+    "AB": "Interest_Earned",
+    "AC": "Income_Base",
+    "AD": "Income_Credit",
+    "AE": "Guaranteed_Lifetime_Income_Amount",
+    "AF": "Withdrawal_Amount",
+    "AG": "Cumulative_Withdrawal",
+    "AI": "Contract_Anniversary_Value",
+    "AJ": "Cash_Surrender_Value",
+    "AK": "Minimum_Withdrawal_Value",
+    "AN": "Death_Benefit",
+    "U":  "Age",
+    "T":  "Year",
 }
 HEADER_ROW = 11
 DATA_START_ROW = 13
@@ -1756,13 +1760,13 @@ def _capture_report_data(wb, scenario: str) -> dict:
 
     read_cols = {_col_index(col_letter): key for col_letter, key in OUTPUT_COLS.items()}
     for col_idx, header in headers.items():
-        if 19 <= col_idx <= 23 and "change" in header.lower():
+        if 22 <= col_idx <= 26 and "change" in header.lower():
             safe_key = re.sub(r"[^a-zA-Z0-9_]", "_", header)
             read_cols[col_idx] = safe_key
 
     out = {key: [] for key in read_cols.values()}
     errors_found = []
-    year_col_idx = _col_index("Q")
+    year_col_idx = _col_index("T")
 
     saw_data = False
     for row_idx in range(DATA_START_ROW, last_row + 1):
