@@ -953,6 +953,10 @@ class WorkbookPopulator:
     STRATEGY_RATE_START = 144
     STRATEGY_ROW_COUNT = 30
 
+    # Set both 1-based coordinates to bypass the label lookup (e.g. 9 and 20 for T9).
+    PTP_ANCHOR_ROW: int | None = None
+    PTP_ANCHOR_COLUMN: int | None = None
+
     # Mapping: named_range_key → value_attr on TestCaseInputs
     NAMED_RANGE_INPUTS = [
         ("Category",   "category"),
@@ -1076,16 +1080,19 @@ class WorkbookPopulator:
         strat_map = {s.excel_name: s for s in self.inputs.strategies}
         available = self._available_strategy_names()
 
-        anchor_label = "PTP Index Return (Select Index & Term Above)"
-        anchor = next(
-            (
-                cell
-                for row in ws.iter_rows(min_row=3)
-                for cell in row
-                if isinstance(cell.value, str) and " ".join(cell.value.split()) == anchor_label
-            ),
-            None,
-        )
+        if self.PTP_ANCHOR_ROW is not None and self.PTP_ANCHOR_COLUMN is not None:
+            anchor = ws.cell(row=self.PTP_ANCHOR_ROW, column=self.PTP_ANCHOR_COLUMN)
+        else:
+            anchor_label = "PTP Index Return (Select Index & Term Above)"
+            anchor = next(
+                (
+                    cell
+                    for row in ws.iter_rows(min_row=3)
+                    for cell in row
+                    if isinstance(cell.value, str) and " ".join(cell.value.split()) == anchor_label
+                ),
+                None,
+            )
         if anchor is not None and available:
             # The index selector uses the STRTG ticker as the historical return sheet name.
             tickers = dict(self.wb["STRTG"].iter_rows(
@@ -1094,9 +1101,10 @@ class WorkbookPopulator:
             allocated = {name for name, strategy in strat_map.items() if strategy.allocation > 0}
             for name in sorted(available, key=lambda name: name not in allocated):
                 description, _, index_name = name.rpartition(",")
-                ticker = tickers.get(index_name.strip())
+                fixed_account = name == "1-Year Fixed Rate, Fixed Account"
+                ticker = None if fixed_account else tickers.get(index_name.strip())
                 term = re.search(r"\d+", description)
-                if ticker and term:
+                if term and (ticker or fixed_account):
                     anchor.offset(row=-2).value = ticker
                     anchor.offset(row=-1).value = f"{term.group()}-Year"
                     break
