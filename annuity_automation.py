@@ -351,11 +351,11 @@ STRATEGY_MAP: dict[str, str] = {
     "5-Year PTP with Cap, S&P 500":                  "5-Year PTP with Cap, S&P 500",
     "S&P 5-Year PTP with Cap":                       "5-Year PTP with Cap, S&P 500",
     # Performance-triggered
-    "1-Year Performance-Triggered Account, S&P 500": "1-Year Performance-Triggered Account, S&P 500",
-    "S&P Performance Triggered":                     "1-Year Performance-Triggered Account, S&P 500",
-    "S&P Annual PTP Performance-Triggered":          "1-Year Performance-Triggered Account, S&P 500",
-    "S&P Annual PTP Performance Triggered":           "1-Year Performance-Triggered Account, S&P 500",
-    "Triggered":                                     "1-Year Performance-Triggered Account, S&P 500",
+    "1-Year Performance-Triggered Account, S&P 500": "1-Year PTP with Performance-Triggered Account, S&P 500",
+    "S&P Performance Triggered":                     "1-Year PTP with Performance-Triggered Account, S&P 500",
+    "S&P Annual PTP Performance-Triggered":          "1-Year PTP with Performance-Triggered Account, S&P 500",
+    "S&P Annual PTP Performance Triggered":           "1-Year PTP with Performance-Triggered Account, S&P 500",
+    "Triggered":                                     "1-Year PTP with Performance-Triggered Account, S&P 500",
 }
 
 # JSON Living Benefit  →  Excel LivBen value
@@ -1002,7 +1002,7 @@ class WorkbookPopulator:
         self.inputs = inputs
         self.out_path = out_path
         self.wb = None
-        self.defined_names: dict[str, tuple[str, str, int]] = {}  # name → (sheet, col, row)
+        self.   defined_names: dict[str, tuple[str, str, int]] = {}  # name → (sheet, col, row)
 
     def _parse_defined_names(self):
         """Build a lookup of defined name → (sheetname, col_letter, row) for single-cell names."""
@@ -1068,13 +1068,39 @@ class WorkbookPopulator:
         return names
 
     def _write_strategy_rates(self):
-        """Write strategy allocations and rate values into the strategy input areas."""
+        """Write strategy allocations, rates, and the PTP index selection."""
         ws = self.wb["Inputs & Summary"]
         selection_start = self.STRATEGY_SELECTION_START
         rate_start = self.STRATEGY_RATE_START
         row_count = self.STRATEGY_ROW_COUNT
         strat_map = {s.excel_name: s for s in self.inputs.strategies}
         available = self._available_strategy_names()
+
+        anchor_label = "PTP Index Return (Select Index & Term Above)"
+        anchor = next(
+            (
+                cell
+                for row in ws.iter_rows(min_row=3)
+                for cell in row
+                if isinstance(cell.value, str) and " ".join(cell.value.split()) == anchor_label
+            ),
+            None,
+        )
+        if anchor is not None and available:
+            # The index selector uses the STRTG ticker as the historical return sheet name.
+            tickers = dict(self.wb["STRTG"].iter_rows(
+                min_row=46, max_row=63, min_col=2, max_col=3, values_only=True,
+            ))
+            allocated = {name for name, strategy in strat_map.items() if strategy.allocation > 0}
+            for name in sorted(available, key=lambda name: name not in allocated):
+                description, _, index_name = name.rpartition(",")
+                ticker = tickers.get(index_name.strip())
+                term = re.search(r"\d+", description)
+                if ticker and term:
+                    anchor.offset(row=-2).value = ticker
+                    anchor.offset(row=-1).value = f"{term.group()}-Year"
+                    break
+
         # A PDF can contain a valid master-table strategy that is missing from
         # the product-specific STRTG list (for example Franklin ParRate or
         # S&P Secure Cap in the supplied test cases). Preserve the template
