@@ -115,11 +115,13 @@ python -m pip install openpyxl xlwings pypdf
 
 ### macOS
 
-Excel automation is also supported on macOS. The recalc helper uses platform-specific staging logic to improve reliability.
+Excel automation is also supported on macOS. Population and recalculation use Excel-accessible staging folders.
 
 ## Integrated Script Usage
 
 The scripts target the v2.00 workbook layout. The default template is `Index Annuity Hypo Illustrations Tool_v2.00_reduced.xlsx` in the parent directory of this repository.
+
+Phase 1 uses desktop Excel through xlwings to populate and save a template copy. This preserves the template's dropdowns and saves with automatic calculation enabled so users can switch inputs and scenarios in the generated workbook.
 
 Run extraction + automation together:
 

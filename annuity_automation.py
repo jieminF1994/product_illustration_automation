@@ -5,7 +5,7 @@ Automates Corebridge Index Annuity Hypothetical Illustration Tool.
 
 Phases
 ------
-  1  Populate .xlsx workbooks from product_structure.json
+  1  Populate and save .xlsx workbooks in Excel from product_structure.json
   2  Gather Report-tab outputs into tool_calc_output.json
   3  Compare tool_calc_output.json vs product_structure.json → check_report.csv
 
@@ -33,12 +33,14 @@ import csv
 import datetime as dt
 import json
 import logging
+import math
 import os
 import re
 import shutil
 import string
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 import warnings
@@ -47,7 +49,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import openpyxl
 from openpyxl import load_workbook
 from openpyxl.utils import column_index_from_string, get_column_letter
 
@@ -407,7 +408,6 @@ RATE_COL_ACTUAL = {
     "spread":    "H",
     "triggered": "I",
 }
-ALLOC_COL = "C"  # allocation percentage column in strategy rate rows
 
 # Contract type mapping from JSON → Excel
 CONTRACT_TYPE_MAP = {
@@ -473,7 +473,7 @@ class TestCaseInputs:
     election: str = "Single Life"
     rmd_ind: str = "No"
     cl_prem: float = 10000.0
-    pfed: str = "12/31/2025"       # performance focus end date
+    pfed: dt.datetime = dt.datetime(2025, 12, 31)  # performance focus end date
     mwv_rate: float = 0.0
     cgr: float = 0.03
     gmir: float = 0.0025
@@ -582,6 +582,50 @@ class TestCaseParser:
                     for value in values
                 )
         return None
+
+    @staticmethod
+    def _scenario_amount(value: Any) -> float | None:
+        text = str(value).strip().replace(",", "").replace("$", "")
+        if text.startswith("(") and text.endswith(")"):
+            text = "-" + text[1:-1]
+        try:
+            amount = float(text)
+        except ValueError:
+            return None
+        return amount if math.isfinite(amount) else None
+
+    def _parse_systematic_withdrawal(self, inp: TestCaseInputs):
+        withdrawal_type = str(self._get(["income_details", "Withdrawal_Type"]) or "").strip().casefold()
+        if withdrawal_type == "available free out":
+            inp.sw_mode = "FWD***"
+            return
+        if withdrawal_type in {"specify amount", "specified amount", "% of contributions"}:
+            inp.sw_mode = "Fixed Amount"
+        elif withdrawal_type == "% of contract value":
+            inp.sw_mode = "Fixed Percentage"
+        else:
+            return
+
+        scenario = ["scenario", "zero_growth"]
+        withdrawals = self._get([*scenario, "Withdrawal_Amount"])
+        if not isinstance(withdrawals, list):
+            return
+        if inp.sw_mode == "Fixed Amount":
+            for raw_amount in withdrawals:
+                amount = self._scenario_amount(raw_amount)
+                if amount is not None and amount != 0:
+                    inp.sw_amount = amount
+                    break
+        else:
+            contract_values = self._get([*scenario, "Contract_Anniversary_Value"])
+            if not isinstance(contract_values, list):
+                return
+            for raw_amount, raw_contract_value in zip(withdrawals, contract_values):
+                amount = self._scenario_amount(raw_amount)
+                contract_value = self._scenario_amount(raw_contract_value)
+                if amount is not None and contract_value:
+                    inp.sw_rate = amount / contract_value
+                    break
 
     def _product_with_income_variant(self, raw_product: str, raw_lb: Any) -> str:
         if not raw_product or not self._has_living_benefit(raw_lb):
@@ -743,6 +787,7 @@ class TestCaseParser:
         # --- LIADur: count blank withdrawal rows, preserving zero as a valid count ---
         withdrawal_blanks = self._withdrawal_blank_count()
         inp.lia_dur = withdrawal_blanks if withdrawal_blanks is not None else 12
+        self._parse_systematic_withdrawal(inp)
 
         # --- MatAge: IssAge + projection_length ---
         proj_len = p.get("Projection_Length") or p.get("projection_length") or 30
@@ -807,7 +852,15 @@ class TestCaseParser:
         # --- PFED (index_end_date) ---
         raw_pfed = (self._get(["scenario", "specific", "index_end_date"])
                     or self._get(["scenario", "index_end_date"]))
-        inp.pfed = raw_pfed if raw_pfed else "12/31/2025"
+        if raw_pfed:
+            for date_format in ("%m/%d/%Y", "%Y-%m-%d"):
+                try:
+                    inp.pfed = dt.datetime.strptime(str(raw_pfed).strip(), date_format)
+                    break
+                except ValueError:
+                    continue
+            else:
+                self._warn_invalid("PFED")
 
         # --- CGR (constant_growth_rate) ---
         raw_cgr = (self._get(["scenario", "constant_growth", "constant_growth_rate"])
@@ -947,7 +1000,7 @@ class TestCaseParser:
 # ---------------------------------------------------------------------------
 
 class WorkbookPopulator:
-    """Writes TestCaseInputs into a copy of the template workbook via openpyxl."""
+    """Writes TestCaseInputs into a template copy and saves it in Excel."""
 
     STRATEGY_SELECTION_START = 110
     STRATEGY_RATE_START = 144
@@ -1006,74 +1059,38 @@ class WorkbookPopulator:
         self.inputs = inputs
         self.out_path = out_path
         self.wb = None
-        self.   defined_names: dict[str, tuple[str, str, int]] = {}  # name → (sheet, col, row)
-
-    def _parse_defined_names(self):
-        """Build a lookup of defined name → (sheetname, col_letter, row) for single-cell names."""
-        for dn in self.wb.defined_names:
-            defn = self.wb.defined_names[dn]
-            try:
-                dests = list(defn.destinations)
-            except Exception:
-                continue
-            if len(dests) == 1:
-                sheet_title, coord = dests[0]
-                coord_clean = coord.replace("$", "")
-                # only handle single-cell references
-                m = re.match(r'^([A-Z]+)(\d+)$', coord_clean)
-                if m:
-                    self.defined_names[dn] = (sheet_title, m.group(1), int(m.group(2)))
 
     def _write_named_range(self, name: str, value):
-        if name not in self.defined_names:
+        if not self.wb.names.contains(name):
             log.debug("Named range '%s' not found in workbook — skipping", name)
             return
-        sheet_title, col, row = self.defined_names[name]
-        ws = self.wb[sheet_title]
-        ws[f"{col}{row}"] = value
-
-    def _set_calc_manual(self):
-        """Set workbook calculation to manual so inputs don't trigger mid-write recalc."""
-        self.wb.calculation.calcMode = "manual"
+        target = self.wb.names[name].refers_to_range
+        if target.shape == (1, 1):
+            if name == "PFED":
+                target.number_format = "mm/dd/yyyy"
+            target.value = value
 
     def _available_strategy_names(self) -> list[str]:
         """
         Read the product's available strategy order from STRTG.
 
-        This avoids relying on dynamic-array spill values that openpyxl cannot
-        reliably surface before Excel recalculation.
+        This avoids using dynamic-array spill values during the input writes.
         """
-        ws = self.wb["STRTG"]
-        header_row = 13
-        first_col = column_index_from_string("AI")
-        last_col = column_index_from_string("CK")
-        product_col = None
-
-        for col_idx in range(first_col, last_col + 1):
-            cell_val = ws.cell(row=header_row, column=col_idx).value
-            if str(cell_val).strip() == self.inputs.product:
-                product_col = col_idx
-                break
-
-        if product_col is None:
-            log.warning(
-                "[%s] Could not locate product '%s' in STRTG strategy table",
-                self.inputs.pdf_name,
-                self.inputs.product,
-            )
-            return []
-
-        names: list[str] = []
-        for row in range(14, 44):
-            raw = ws.cell(row=row, column=product_col).value
-            if raw in (None, ""):
-                continue
-            names.append(str(raw).strip())
-        return names
+        ws = self.wb.sheets["STRTG"]
+        table = ws.range("AI13:CK43").value
+        for col_idx, header in enumerate(table[0]):
+            if str(header).strip() == self.inputs.product:
+                return [str(row[col_idx]).strip() for row in table[1:] if row[col_idx] not in (None, "")]
+        log.warning(
+            "[%s] Could not locate product '%s' in STRTG strategy table",
+            self.inputs.pdf_name,
+            self.inputs.product,
+        )
+        return []
 
     def _write_strategy_rates(self):
         """Write strategy allocations, rates, and the PTP index selection."""
-        ws = self.wb["Inputs & Summary"]
+        ws = self.wb.sheets["Inputs & Summary"]
         selection_start = self.STRATEGY_SELECTION_START
         rate_start = self.STRATEGY_RATE_START
         row_count = self.STRATEGY_ROW_COUNT
@@ -1081,23 +1098,23 @@ class WorkbookPopulator:
         available = self._available_strategy_names()
 
         if self.PTP_ANCHOR_ROW is not None and self.PTP_ANCHOR_COLUMN is not None:
-            anchor = ws.cell(row=self.PTP_ANCHOR_ROW, column=self.PTP_ANCHOR_COLUMN)
+            anchor = ws.range((self.PTP_ANCHOR_ROW, self.PTP_ANCHOR_COLUMN))
         else:
             anchor_label = "PTP Index Return (Select Index & Term Above)"
+            last = ws.used_range.last_cell
+            values = ws.range((3, 1), (last.row, last.column)).options(ndim=2).value
             anchor = next(
                 (
-                    cell
-                    for row in ws.iter_rows(min_row=3)
-                    for cell in row
-                    if isinstance(cell.value, str) and " ".join(cell.value.split()) == anchor_label
+                    ws.range((row, col))
+                    for row, cells in enumerate(values, start=3)
+                    for col, value in enumerate(cells, start=1)
+                    if isinstance(value, str) and " ".join(value.split()) == anchor_label
                 ),
                 None,
             )
         if anchor is not None and available:
             # The index selector uses the STRTG ticker as the historical return sheet name.
-            tickers = dict(self.wb["STRTG"].iter_rows(
-                min_row=46, max_row=63, min_col=2, max_col=3, values_only=True,
-            ))
+            tickers = dict(self.wb.sheets["STRTG"].range("B46:C63").value)
             allocated = {name for name, strategy in strat_map.items() if strategy.allocation > 0}
             for name in sorted(available, key=lambda name: name not in allocated):
                 description, _, index_name = name.rpartition(",")
@@ -1105,8 +1122,8 @@ class WorkbookPopulator:
                 ticker = None if fixed_account else tickers.get(index_name.strip())
                 term = re.search(r"\d+", description)
                 if term and (ticker or fixed_account):
-                    anchor.offset(row=-2).value = ticker
-                    anchor.offset(row=-1).value = f"{term.group()}-Year"
+                    anchor.offset(row_offset=-2).value = ticker
+                    anchor.offset(row_offset=-1).value = f"{term.group()}-Year"
                     break
 
         # A PDF can contain a valid master-table strategy that is missing from
@@ -1118,89 +1135,67 @@ class WorkbookPopulator:
             if extracted_name not in available:
                 available.append(extracted_name)
 
-        # Reset the visible strategy selection area.
-        for row in range(selection_start, selection_start + row_count):
-            ws[f"B{row}"] = None
-            ws[f"{ALLOC_COL}{row}"] = 0
-
-        # Reset the strategy rate table.
-        for row in range(rate_start, rate_start + row_count):
-            ws[f"B{row}"] = None
-            ws[f"{ALLOC_COL}{row}"] = 0
-            for col in ("E", "F", "G", "H", "I"):
-                ws[f"{col}{row}"] = None
-
-        if not available:
-            return
-
-        selection_rows = {}
+        # Both tables use the same strategy order and allocations.
+        rows = {name: idx for idx, name in enumerate(available[:row_count])}
+        strategies = [[None, 0] for _ in range(row_count)]
+        rates = [[None] * 5 for _ in range(row_count)]
+        rate_columns = {col: idx for idx, col in enumerate("EFGHI")}
         for idx, name in enumerate(available[:row_count]):
-            row = selection_start + idx
-            ws[f"B{row}"] = name
-            selection_rows[name] = row
+            strategies[idx][0] = name
 
-        rate_rows = {}
-        for idx, name in enumerate(available[:row_count]):
-            row = rate_start + idx
-            ws[f"B{row}"] = name
-            rate_rows[name] = row
-
-        for strat_name, s in strat_map.items():
-            selection_row = selection_rows.get(strat_name)
-            if selection_row is not None:
-                ws[f"{ALLOC_COL}{selection_row}"] = s.allocation
-            else:
+        for name, strategy in strat_map.items():
+            idx = rows.get(name)
+            if idx is None:
                 log.warning(
-                    "[%s] Strategy '%s' was not found in selection rows for product '%s'",
+                    "[%s] Strategy '%s' did not fit in the strategy tables for product '%s'",
                     self.inputs.pdf_name,
-                    strat_name,
-                    self.inputs.product,
-                )
-
-            rate_row = rate_rows.get(strat_name)
-            if rate_row is None:
-                log.warning(
-                    "[%s] Strategy '%s' was not found in rate rows for product '%s'",
-                    self.inputs.pdf_name,
-                    strat_name,
+                    name,
                     self.inputs.product,
                 )
                 continue
+            strategies[idx][1] = strategy.allocation
+            rates[idx][rate_columns[RATE_COL_ACTUAL["parrate"]]] = strategy.participation_rate
+            rate_col = RATE_COL_ACTUAL.get(strategy.rate_type, "G")
+            rates[idx][rate_columns[rate_col]] = strategy.rate
 
-            ws[f"{ALLOC_COL}{rate_row}"] = s.allocation
-            if s.participation_rate is not None:
-                ws[f"{RATE_COL_ACTUAL['parrate']}{rate_row}"] = s.participation_rate
-            rate_col = RATE_COL_ACTUAL.get(s.rate_type, "G")
-            ws[f"{rate_col}{rate_row}"] = s.rate
+        ws.range(f"B{selection_start}").value = strategies
+        ws.range(f"B{rate_start}").value = strategies
+        ws.range(f"E{rate_start}").value = rates
 
-    def populate(self):
+    def populate(self, app, staging_dir: Path):
         log.info("[%s] Populating workbook …", self.inputs.pdf_name)
-        shutil.copy2(self.template_path, self.out_path)
-        self.wb = load_workbook_compat(self.out_path)
-        ws_inp = self.wb["Inputs & Summary"]
-        if ws_inp["B106"].value != "Universe of Available Strategies" or ws_inp["E143"].value != "Fixed Rate":
+        staged_path = staging_dir / self.out_path.name
+        shutil.copyfile(self.template_path, staged_path)
+        self.wb = app.books.open(str(staged_path), update_links=False, read_only=False)
+        try:
+            ws_inp = self.wb.sheets["Inputs & Summary"]
+            if (ws_inp.range("B106").value != "Universe of Available Strategies"
+                    or ws_inp.range("E143").value != "Fixed Rate"):
+                raise ValueError("Expected the v2.00 strategy table layout on Inputs & Summary")
+
+            app.calculation = "manual"
+            for nr_name, attr in self.NAMED_RANGE_INPUTS:
+                val = getattr(self.inputs, attr, None)
+                if val is not None:
+                    self._write_named_range(nr_name, val)
+
+            sheet_name, col, row = self.CONTRACT_TYPE_CELL
+            self.wb.sheets[sheet_name].range(f"{col}{row}").value = self.inputs.contract_type
+            self._write_strategy_rates()
+
+            # Save a workbook that recalculates when a user changes a dropdown.
+            self._write_named_range("Summary", "Specific")
+            app.calculation = "automatic"
+            app.calculate()
+            self.wb.save()
+        finally:
             self.wb.close()
-            raise ValueError("Expected the v2.00 strategy table layout on Inputs & Summary")
-        self._set_calc_manual()
-        self._parse_defined_names()
 
-        for nr_name, attr in self.NAMED_RANGE_INPUTS:
-            val = getattr(self.inputs, attr, None)
-            if val is None:
-                continue
-            self._write_named_range(nr_name, val)
-
-        # Contract type is in C39 (named range not confirmed — write directly)
-        ws_inp["C39"] = self.inputs.contract_type
-
-        self._write_strategy_rates()
-
-        # Restore Summary to Specific before saving
-        self._write_named_range("Summary", "Specific")
-
-        self.wb.save(self.out_path)
+        with tempfile.TemporaryDirectory(dir=self.out_path.parent) as publish_dir:
+            finished = Path(publish_dir) / self.out_path.name
+            shutil.copy2(staged_path, finished)
+            finished.replace(self.out_path)
         log.info("[%s] Saved → %s", self.inputs.pdf_name, self.out_path)
-        self.wb.close()
 
 # ---------------------------------------------------------------------------
 # Phase 2: ReportReader
@@ -1855,9 +1850,10 @@ def recalc_workbook(app, xl_path: Path, staging_dir: Path):
             time.sleep(3)   # give Excel time to finish
             scenario_output["scenario"][scenario_key] = _capture_report_data(wb, scenario_key)
 
-        # Leave as Specific before final save
+        # Leave as Specific and keep interactive recalculation enabled.
         rng = wb.names[SCENARIO_NAMED_RANGE].refers_to_range
         rng.value = "Specific"
+        app.calculation = "automatic"
         wb.app.calculate()
         time.sleep(2)
         wb.save()
@@ -2086,26 +2082,41 @@ def run_recalc_helper(recalc_path: Path, workbook_dir: Path, workbook_names: lis
 def run_phase1(template_path: Path, product_structure: dict, output_dir: Path) -> list[dict]:
     output_dir.mkdir(parents=True, exist_ok=True)
     error_log: list[dict] = []
-    counter = 1
+    if not product_structure:
+        return error_log
 
-    for pdf_name, tc in product_structure.items():
-        log.info("=== Phase 1: %s ===", pdf_name)
-        parser = TestCaseParser(pdf_name, tc)
-        inputs = parser.parse()
+    import xlwings as xw
 
-        for err in inputs.errors:
-            error_log.append({"number": counter, "test_case": pdf_name, "error_message": err})
+    staging_parent = None
+    if sys.platform == "darwin":
+        # Open the copy from an Excel-accessible directory to avoid file access prompts.
+        candidates = (
+            Path.home() / "Library/Containers/com.microsoft.Excel/Data/Documents",
+            Path.home() / "Library/Group Containers/UBF8T346G9.Office",
+        )
+        staging_parent = next((path for path in candidates if path.is_dir()), None)
+        if staging_parent is None:
+            raise RuntimeError("Could not locate an Excel-accessible staging folder on macOS")
 
-        out_path = output_dir / f"{workbook_stem_for_test_case(pdf_name)}.xlsx"
-        populator = WorkbookPopulator(template_path, inputs, out_path)
+    with tempfile.TemporaryDirectory(prefix="annuity_populate_", dir=staging_parent) as staging:
+        app = xw.App(visible=sys.platform.startswith("win"), add_book=False)
         try:
-            populator.populate()
-        except Exception as exc:
-            msg = f"Failed to populate workbook: {exc}"
-            log.error("[%s] %s", pdf_name, msg)
-            error_log.append({"number": counter, "test_case": pdf_name, "error_message": msg})
+            app.display_alerts = False
+            for counter, (pdf_name, tc) in enumerate(product_structure.items(), start=1):
+                log.info("=== Phase 1: %s ===", pdf_name)
+                inputs = TestCaseParser(pdf_name, tc).parse()
+                for err in inputs.errors:
+                    error_log.append({"number": counter, "test_case": pdf_name, "error_message": err})
 
-        counter += 1
+                out_path = output_dir / f"{workbook_stem_for_test_case(pdf_name)}.xlsx"
+                try:
+                    WorkbookPopulator(template_path, inputs, out_path).populate(app, Path(staging))
+                except Exception as exc:
+                    msg = f"Failed to populate workbook: {exc}"
+                    log.error("[%s] %s", pdf_name, msg)
+                    error_log.append({"number": counter, "test_case": pdf_name, "error_message": msg})
+        finally:
+            app.quit()
 
     return error_log
 
