@@ -352,11 +352,11 @@ STRATEGY_MAP: dict[str, str] = {
     "5-Year PTP with Cap, S&P 500":                  "5-Year PTP with Cap, S&P 500",
     "S&P 5-Year PTP with Cap":                       "5-Year PTP with Cap, S&P 500",
     # Performance-triggered
-    "1-Year Performance-Triggered Account, S&P 500": "1-Year PTP with Performance-Triggered Account, S&P 500",
-    "S&P Performance Triggered":                     "1-Year PTP with Performance-Triggered Account, S&P 500",
-    "S&P Annual PTP Performance-Triggered":          "1-Year PTP with Performance-Triggered Account, S&P 500",
-    "S&P Annual PTP Performance Triggered":           "1-Year PTP with Performance-Triggered Account, S&P 500",
-    "Triggered":                                     "1-Year PTP with Performance-Triggered Account, S&P 500",
+    "1-Year Performance-Triggered Account, S&P 500": "1-Year PTP with Performance Trigger, S&P 500",
+    "S&P Performance Triggered":                     "1-Year PTP with Performance Trigger, S&P 500",
+    "S&P Annual PTP Performance-Triggered":          "1-Year PTP with Performance Trigger, S&P 500",
+    "S&P Annual PTP Performance Triggered":          "1-Year PTP with Performance Trigger, S&P 500",
+    "Triggered":                                     "1-Year PTP with Performance Trigger, S&P 500",
 }
 
 # JSON Living Benefit  →  Excel LivBen value
@@ -764,6 +764,7 @@ class TestCaseParser:
             else:
                 self._warn_invalid("LivBen")
                 inp.livben = "None"
+        inp.sw_ind = "Yes" if inp.livben == "None" else "No"
 
         # --- Issue Age ---
         raw_age = p.get("Issue_Age") or p.get("issue_age") or p.get("Age")
@@ -784,9 +785,11 @@ class TestCaseParser:
         else:
             inp.iss_age2 = inp.iss_age1
 
-        # --- LIADur: count blank withdrawal rows, preserving zero as a valid count ---
+        # --- LIADur and SWStart use the same blank withdrawal row count ---
         withdrawal_blanks = self._withdrawal_blank_count()
-        inp.lia_dur = withdrawal_blanks if withdrawal_blanks is not None else 12
+        if withdrawal_blanks is not None:
+            inp.lia_dur = withdrawal_blanks
+            inp.sw_start = withdrawal_blanks
         self._parse_systematic_withdrawal(inp)
 
         # --- MatAge: IssAge + projection_length ---
@@ -1007,8 +1010,8 @@ class WorkbookPopulator:
     STRATEGY_ROW_COUNT = 30
 
     # Set both 1-based coordinates to bypass the label lookup (e.g. 9 and 20 for T9).
-    PTP_ANCHOR_ROW: int | None = None
-    PTP_ANCHOR_COLUMN: int | None = None
+    PTP_ANCHOR_ROW: int | None = 9
+    PTP_ANCHOR_COLUMN: int | None = 20
 
     # Mapping: named_range_key → value_attr on TestCaseInputs
     NAMED_RANGE_INPUTS = [
@@ -1077,7 +1080,7 @@ class WorkbookPopulator:
         This avoids using dynamic-array spill values during the input writes.
         """
         ws = self.wb.sheets["STRTG"]
-        table = ws.range("AI13:CK43").value
+        table = ws.range("AI13:CM43").value
         for col_idx, header in enumerate(table[0]):
             if str(header).strip() == self.inputs.product:
                 return [str(row[col_idx]).strip() for row in table[1:] if row[col_idx] not in (None, "")]
@@ -1114,7 +1117,7 @@ class WorkbookPopulator:
             )
         if anchor is not None and available:
             # The index selector uses the STRTG ticker as the historical return sheet name.
-            tickers = dict(self.wb.sheets["STRTG"].range("B46:C63").value)
+            tickers = dict(self.wb.sheets["STRTG"].range("B46:C68").value)
             allocated = {name for name, strategy in strat_map.items() if strategy.allocation > 0}
             for name in sorted(available, key=lambda name: name not in allocated):
                 description, _, index_name = name.rpartition(",")
